@@ -1,33 +1,42 @@
 #!/usr/bin/env python3
-"""Install the TWRP Classic front page into a TWRP 12.1 source checkout."""
+"""Install the MoaiRecovery front page into a TWRP 12.1 source checkout."""
 from pathlib import Path
 import argparse
 import re
 import xml.etree.ElementTree as ET
 
 ITEMS = (
+    ("Install ZIP", "install"),
     ("View live log", "classic_log"),
     ("Backup", "backup"),
     ("Restore", "restore"),
     ("ADB sideload", "sideload"),
+    ("Advanced", "classic_advanced"),
     ("Reboot", "reboot"),
     ("About", "classic_about"),
 )
 MARKER = "<!-- TWRP Classic starter: generated -->"
 
 
+def navigate(target):
+    page_action = f'<action function="page">{target}</action>'
+    if target == "install":
+        return ('<actions><action function="queueclear"/>'
+                '<action function="set">tw_selectimage=0</action>'
+                + page_action + '</actions>')
+    return page_action
+
+
 def key_action(key, target):
-    return f'<action><touch key="{key}"/><action function="page">{target}</action></action>'
+    return f'<action><touch key="{key}"/>{navigate(target)}</action>'
 
 
-def button(label, target, y, selected=False):
-    color = "#145DA0" if selected else "#0E1117"
-    return (
-        f'<button><placement x="48" y="{y}" w="984" h="125"/>'
-        f'<fill color="{color}"/><highlight color="#204E73"/>'
-        '<font resource="fixed" color="#FFFFFF"/>'
-        f'<text>{label}</text><action function="page">{target}</action></button>'
-    )
+def menu_row(text, target, y, selected=False):
+    bar = (f'<fill color="#145DA0"><placement x="32" y="{y}" w="1016" h="105"/></fill>'
+           if selected else "")
+    prefix = "&gt; " if selected else "  "
+    touch = f'<action><touch x="32" y="{y}" w="1016" h="105"/>{navigate(target)}</action>'
+    return bar + label(prefix + text, y + 22) + touch
 
 
 def label(text, y, color="#FFFFFF"):
@@ -54,12 +63,14 @@ def render():
     pages = [MARKER]
     for index, (_, target) in enumerate(ITEMS):
         rows = [
-            label("TWRP CLASSIC", 150, "#7DC7FF"),
-            label("Volume: move  |  Power: select", 240),
-            label("Touch also works on the menu", 300),
+            label(".----.", 95, "#7DC7FF"),
+            label("| _  |__   MOAI RECOVERY", 145, "#7DC7FF"),
+            label("|  |___/   TWRP CLASSIC", 195, "#7DC7FF"),
+            label("L----J", 245, "#7DC7FF"),
+            label("VOL: MOVE  |  POWER: SELECT", 333, "#AABBCD"),
         ]
         rows.extend(
-            button(("&gt; " if i == index else "") + name, dest, 420 + 145 * i, i == index)
+            menu_row(name, dest, 428 + 123 * i, i == index)
             for i, (name, dest) in enumerate(ITEMS)
         )
         rows.extend([
@@ -68,9 +79,13 @@ def render():
             key_action("power", target),
         ])
         pages.append(page(menu_name(index), rows))
-    back = [button("Back to Classic", "main2", 1650), key_action("back", "main2"), key_action("power", "main2")]
-    pages.append(page("classic_about", [label("TWRP CLASSIC / ABOUT", 150, "#7DC7FF"), label("Recovery build: %tw_version%", 340), *back]))
+    back = [menu_row("Back to menu", "main2", 1650, True), key_action("back", "main2"), key_action("power", "main2")]
+    pages.append(page("classic_about", [label("MOAI RECOVERY / ABOUT", 150, "#7DC7FF"), label("TWRP build: %tw_version%", 340), *back]))
     pages.append(page("classic_log", [label("RECOVERY LOG", 120, "#7DC7FF"), '<console style="console"><placement x="48" y="245" w="984" h="1320"/></console>', *back]))
+    pages.append(page("classic_advanced", [label("MOAI RECOVERY / ADVANCED", 150, "#7DC7FF"),
+                                           menu_row("Wipe (stock confirmation)", "wipe", 405),
+                                           menu_row("Back to menu", "main2", 550, True),
+                                           key_action("back", "main2"), key_action("power", "main2")]))
     return '\n'.join(pages)
 
 
@@ -79,7 +94,7 @@ def transform(source):
         return source
     parsed = ET.fromstring(source)
     names = [item.attrib["name"] for item in parsed.findall("./pages/page")]
-    needed = {"main2"} | {target for _, target in ITEMS if not target.startswith("classic_")}
+    needed = {"main2", "wipe"} | {target for _, target in ITEMS if not target.startswith("classic_")}
     if not needed.issubset(names) or any(name.startswith("classic_") for name in names):
         raise ValueError("Upstream portrait page layout does not match Classic prerequisites")
     updated, count = re.subn(r'<page name="main2">.*?</page>', lambda _: render(), source, flags=re.S)
