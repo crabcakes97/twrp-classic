@@ -80,6 +80,46 @@ jobs:
             python3 "$GITHUB_WORKSPACE/apply_classic.py" "$ANDROID_TOP/bootable/recovery" --check
             python3 "$GITHUB_WORKSPACE/apply_classic.py" "$ANDROID_TOP/bootable/recovery"
           fi
+      - name: Add emergency swap within the runner disk budget
+        run: |
+          build_fs=$(stat -c '%d' "$ANDROID_TOP")
+          swap_ready=0
+          df -h "$ANDROID_TOP" "$RUNNER_TEMP" /mnt 2>/dev/null || true
+          swapon --show || true
+          for dir in /mnt "$RUNNER_TEMP"; do
+            [[ -d "$dir" ]] || continue
+            free_bytes=$(df -PB1 "$dir" | awk 'END {print $4}')
+            disk_floor=$(( 16 * 1024 * 1024 * 1024 ))
+            if [[ "$(stat -c '%d' "$dir")" != "$build_fs" ]]; then
+              disk_floor=$(( 8 * 1024 * 1024 * 1024 ))
+            fi
+            (( free_bytes >= disk_floor )) || continue
+            swapfile=$(sudo mktemp "$dir/nevada-swap.XXXXXXXX")
+            if sudo dd if=/dev/zero of="$swapfile" bs=64M count=64 status=none && \
+               sudo mkswap "$swapfile" && sudo swapon --priority 5 "$swapfile"; then
+              swap_ready=1
+              break
+            fi
+            sudo rm -f -- "$swapfile"
+          done
+          if (( ! swap_ready )); then
+            echo "No room for a 4 GiB swap file without squeezing the build; trying compressed swap."
+            if sudo modprobe zram num_devices=1 && command -v zramctl >/dev/null; then
+              if device=$(sudo zramctl --find --size 4G); then
+                if sudo mkswap "$device" && sudo swapon --priority 100 "$device"; then
+                  swap_ready=1
+                else
+                  sudo zramctl --reset "$device" || true
+                fi
+              fi
+            fi
+          fi
+          if (( ! swap_ready )); then
+            echo "::error::No extra swap could be provisioned; not repeating the unchanged low-memory compile."
+            exit 1
+          fi
+          free -h
+          swapon --show || true
       - name: Compile Nevada vendor boot
         run: |
           cd "$ANDROID_TOP"
