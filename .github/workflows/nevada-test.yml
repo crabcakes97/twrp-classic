@@ -1,0 +1,117 @@
+name: Nevada MoaiRecovery test build
+on:
+  push:
+    branches: [nevada-recovery-test]
+    paths: ['.github/workflows/nevada-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: nevada-recovery-test
+  cancel-in-progress: false
+jobs:
+  vendor-boot:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    env:
+      FLAVOR: moai
+      NEVADA: 93b41766c4caf7a5abe6be7d1bc5d19540e7db1c
+      ANDROID_TOP: ${{ runner.temp }}/android
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify source and prepare runner
+        run: |
+          git diff --quiet e60da568d59d4722740d1aa7c656dd67b28fc14b HEAD -- . ':!.github/workflows/nevada-test.yml'
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git-lfs gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5-dev libsdl1.2-dev libssl-dev libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 python-is-python3 openjdk-11-jdk
+          mkdir -p "$HOME/bin" "$ANDROID_TOP"
+          curl -fLsS https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod 755 "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          df -h .
+      - name: Sync recovery source
+        run: |
+          git config --global user.name 'Nevada recovery CI'
+          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          cd "$ANDROID_TOP"
+          if [[ "$FLAVOR" == cronch ]]; then
+            git clone --depth=1 https://gitlab.com/OrangeFox/sync.git "$RUNNER_TEMP/fox-sync"
+            cd "$RUNNER_TEMP/fox-sync"
+            bash orangefox_sync.sh --branch 12.1 --path "$ANDROID_TOP"
+          else
+            repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-12.1
+            repo sync -c --no-tags --no-clone-bundle -j4
+          fi
+      - name: Stage the pinned Nevada device tree and recovery UI
+        run: |
+          mkdir -p "$ANDROID_TOP/device/motorola/nevada"
+          cd "$ANDROID_TOP/device/motorola/nevada"
+          git init -q
+          git fetch -q --depth=1 https://github.com/crabcakes97/moto_G_Play_2026_TWRP.git "$NEVADA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$NEVADA"
+          sed -i -E '/^(BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS|PLATFORM_SECURITY_PATCH)[[:space:]]*[+:]?=/d' BoardConfig.mk
+          if [[ "$FLAVOR" == cronch ]]; then
+            sed -i '/flashlights-aw36515[.]ko/i    insmod /vendor/lib/modules/flashlight.ko' recovery/root/init.recovery.mt6835.rc
+            sed -i 's/^OF_FLASHLIGHT_ENABLE := false$/OF_FLASHLIGHT_ENABLE := 0/' BoardConfig.mk
+            echo 'OF_STATUS_INDENT_LEFT := 40' >> BoardConfig.mk
+            echo 'OF_STATUS_INDENT_RIGHT := 40' >> BoardConfig.mk
+            cd "$ANDROID_TOP"
+            test -d bootable/recovery
+            mv bootable/recovery "$RUNNER_TEMP/upstream-fox-recovery"
+            mkdir -p bootable/recovery
+            git -C "$GITHUB_WORKSPACE" archive HEAD | tar -x -C bootable/recovery
+            rm -rf bootable/recovery/.github
+            grep -Fq '#include <private/android_filesystem_config.h>' bootable/recovery/partitionmanager.cpp || sed -i '1i#include <private/android_filesystem_config.h>' bootable/recovery/partitionmanager.cpp
+            (cd bootable/recovery && python3 cronch/check_theme.py)
+          else
+            python3 "$GITHUB_WORKSPACE/apply_classic.py" "$ANDROID_TOP/bootable/recovery" --check
+            python3 "$GITHUB_WORKSPACE/apply_classic.py" "$ANDROID_TOP/bootable/recovery"
+          fi
+      - name: Compile Nevada vendor boot
+        run: |
+          cd "$ANDROID_TOP"
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          if [[ "$FLAVOR" == cronch ]]; then export FOX_BUILD_DEVICE=nevada; fi
+          set +e
+          set +o pipefail
+          source build/envsetup.sh
+          env_status=$?
+          set -e
+          set -o pipefail
+          test "$env_status" = 0
+          lunch twrp_nevada-eng
+          if [[ "$FLAVOR" == cronch ]]; then
+            mka adbd vendorbootimage -j4
+          else
+            mka vendorbootimage -j4
+          fi
+      - name: Validate and stage internal test output
+        run: |
+          cd "$ANDROID_TOP/out/target/product/nevada"
+          test -s vendor_boot.img
+          python3 - <<'PY'
+          from pathlib import Path
+          from struct import unpack_from
+          p = Path('vendor_boot.img')
+          with p.open('rb') as f:
+              h = f.read(2128)
+          if len(h) != 2128 or h[:8] != b'VNDRBOOT' or unpack_from('<II',h,8) != (4,4096) or not 2128 < p.stat().st_size <= 64*1024*1024:
+              raise SystemExit('Unexpected vendor_boot v4 header or partition size')
+          PY
+          mkdir -p "$RUNNER_TEMP/nevada-output"
+          cp vendor_boot.img "$RUNNER_TEMP/nevada-output/"
+          cd "$RUNNER_TEMP/nevada-output"
+          sha256sum vendor_boot.img > SHA256SUMS
+          printf '%s\n' "flavor=$FLAVOR" "device_tree=$NEVADA" "workflow_commit=$GITHUB_SHA" > build-info.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nevada-moai-qemu-test-only
+          path: ${{ runner.temp }}/nevada-output/
+          if-no-files-found: error
+          retention-days: 7
