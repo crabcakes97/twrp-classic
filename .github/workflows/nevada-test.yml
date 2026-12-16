@@ -14,7 +14,6 @@ jobs:
     env:
       FLAVOR: moai
       NEVADA: 93b41766c4caf7a5abe6be7d1bc5d19540e7db1c
-      ANDROID_TOP: /tmp/nevada-android
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -23,15 +22,25 @@ jobs:
       - name: Verify source and prepare runner
         run: |
           git merge-base --is-ancestor e60da568d59d4722740d1aa7c656dd67b28fc14b HEAD
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          # These jobs provision their Android tools and JDK below.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache /usr/local/swift /usr/local/.ghcup
           sudo docker image prune --all --force || true
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git-lfs gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5-dev libsdl1.2-dev libssl-dev libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 python-is-python3 openjdk-11-jdk
-          mkdir -p "$HOME/bin" "$ANDROID_TOP"
+          sudo apt-get clean
+          mkdir -p "$HOME/bin"
           curl -fLsS https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
           chmod 755 "$HOME/bin/repo"
           echo "$HOME/bin" >> "$GITHUB_PATH"
-          df -h .
+          parent="$RUNNER_TEMP"
+          if [[ -d /mnt ]] && (( $(df -PB1 /mnt | awk 'END{print $4}') > $(df -PB1 "$parent" | awk 'END{print $4}') )); then
+            parent=/mnt
+          fi
+          build_root=$(sudo mktemp -d "$parent/nevada-android.XXXXXXXX")
+          sudo chown "$(id -u):$(id -g)" "$build_root"
+          echo "ANDROID_TOP=$build_root" >> "$GITHUB_ENV"
+          df -h "$RUNNER_TEMP" "$build_root"
       - name: Sync recovery source
         run: |
           git config --global user.name 'Nevada recovery CI'
