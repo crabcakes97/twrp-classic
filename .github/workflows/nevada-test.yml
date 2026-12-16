@@ -85,6 +85,19 @@ jobs:
           cd "$ANDROID_TOP"
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
+          export GOGC=50 GOMAXPROCS=2
+          (
+            while true; do
+              date -u
+              free -h
+              df -h .
+              cat /proc/pressure/memory 2>/dev/null || true
+              cat /sys/fs/cgroup/memory.events 2>/dev/null || true
+              sleep 60
+            done
+          ) &
+          monitor_pid=$!
+          trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
           if [[ "$FLAVOR" == cronch ]]; then export FOX_BUILD_DEVICE=nevada; fi
           set +e
           set +o pipefail
@@ -97,7 +110,7 @@ jobs:
           if [[ "$FLAVOR" == cronch ]]; then
             mka adbd vendorbootimage -j4
           else
-            mka vendorbootimage -j4
+            mka vendorbootimage -j1
           fi
       - name: Validate and stage internal test output
         run: |
