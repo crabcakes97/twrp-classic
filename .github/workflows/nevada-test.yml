@@ -51,8 +51,10 @@ jobs:
             cd "$RUNNER_TEMP/fox-sync"
             bash orangefox_sync.sh --branch 12.1 --path "$ANDROID_TOP"
           else
-            repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-12.1
+            # Linux cannot use macOS host tools; keep target and Linux projects.
+            repo init --depth=1 --groups=default,-darwin -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-12.1
             repo sync -c --no-tags --no-clone-bundle -j4
+            df -h "$ANDROID_TOP"
           fi
       - name: Stage the pinned Nevada device tree and recovery UI
         run: |
