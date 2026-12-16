@@ -15,12 +15,12 @@ jobs:
     env:
       FLAVOR: moai
       NEVADA: 93b41766c4caf7a5abe6be7d1bc5d19540e7db1c
-      ANDROID_TOP: ${{ runner.temp }}/android
+      ANDROID_TOP: /tmp/nevada-android
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 8
       - name: Verify source and prepare runner
         run: |
           git diff --quiet e60da568d59d4722740d1aa7c656dd67b28fc14b HEAD -- . ':!.github/workflows/nevada-test.yml'
